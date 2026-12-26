@@ -17,13 +17,19 @@ published, not deployed at build time.
   node:24-bookworm-slim must resolve at or above 24.22.3 at build.
 - dsh Web UI is loopback-only by design, port 3080, launch token in
   printed startup URL exchanged at root for a signed session cookie.
-  Official proxy contract: preserve Host, forward WebSocket
-  upgrades, --trusted-host names the browser authority,
-  --public-url only advertises.
+  No --public-url/--trusted-host: Caddy rewrites Host and Origin to
+  the loopback authority upstream, so dsh never sees the public
+  domain.
+- Launch form: `node --expose-internals "$(command -v dsh)"
+  --profile web --no-open --port 3080`.
 - Caddy basic auth on $PORT (8080 default). Entrypoint captures dsh
-  stdout to a private file (token never in container logs), renders
-  Caddyfile with server-side token injection on first visit (root
-  path, no Cookie header), then starts Caddy.
+  stdout to a private file (token never in container logs),
+  exchanges the token over loopback before Caddy starts (expect
+  303, parse the Set-Cookie pair, fail start if it never lands),
+  and passes the cookie to the Caddyfile render. Caddy injects the
+  Cookie header on every proxied request, strips Authorization and
+  Referer upstream, strips Set-Cookie downstream, flush_interval
+  -1 for streaming. Browser never sees token or session cookie.
 - Volume /data, DSH_HOME=/data/.dsh, workspace /data/workspace,
   HOME=/data. Non-root user dsh (10001); entrypoint fixes volume
   ownership as root then drops via runuser.
@@ -35,10 +41,10 @@ published, not deployed at build time.
 
 ## Risks to verify on unpublished clone first
 
-1. Token injection: cookie name unknown, matcher uses any Cookie
-   header. Verify first visit, reload, second browser, and that no
-   redirect loop occurs. Token single-use vs process-lifetime reuse
-   unproven.
+1. Token exchange: entrypoint expects 303 + Set-Cookie from
+   loopback root with token. Verify on clone, plus session cookie
+   lifetime across long uptime and whether dsh rotates it (proxy
+   holds one cookie for process life; restart re-exchanges).
 2. Startup URL format: token regex assumes `?token=` or `&token=`
    with URL-safe chars. Verify against alpha and rc.5 output.
 3. `dsh --profile web --no-open --port 3080` flags on alpha.1;
@@ -48,7 +54,8 @@ published, not deployed at build time.
    only if proven broken, build must fail loudly if upstream moves.
 5. runuser exists in node:24-bookworm-slim; gh apt package name on
    bookworm; Caddy release asset name amd64.
-6. WebSocket chat streaming through Caddy with Host preserved.
+6. WebSocket/SSE chat streaming through Caddy with loopback Host
+   and Origin rewrite, flush_interval -1.
 7. Workspace selection first run: composer disabled until model and
    workspace set upstream. Verify default cwd is accepted or
    document the click.

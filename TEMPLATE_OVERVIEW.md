@@ -28,8 +28,8 @@ This template fixes the server experience:
   username and password at deploy time, two required fields, nothing
   else required.
 - The launch token is captured inside the container and exchanged
-  server-side on your first visit. No log hunting, no token in your
-  browser history.
+  over loopback before the proxy starts. No log hunting, no token
+  in your browser history, nothing to copy.
 - `dsh` itself stays on loopback port 3080, exactly as upstream
   designed. Only the authenticated proxy is public.
 - One volume at `/data` holds sessions, settings, installed plugins,
@@ -50,8 +50,8 @@ hundred MB, and package installs or heavy agent work spike higher.
 Railway gives the agent a public HTTPS domain, a persistent volume,
 and usage-based billing in one click, with no server to maintain.
 The template handles the parts that make self-hosting dsh painful:
-the loopback-only listener, the launch token, the trusted-host
-fence, and login protection in front of an agent that has shell
+the loopback-only listener, the launch token exchange, and login
+protection in front of an agent that has shell
 access to its container.
 
 You bring your own model key and pay your provider directly. Without

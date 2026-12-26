@@ -33,7 +33,8 @@ tools inside the container.
 - `dsh` listens on loopback port 3080 only, as upstream designed.
   Caddy serves the public port with basic auth and proxies to it.
 - The launch token dsh prints at startup is captured inside the
-  container and exchanged server-side. You never copy it from logs.
+  container and exchanged over loopback before the proxy starts.
+  You never copy it from logs, and it never reaches your browser.
 - Healthcheck path `/healthz` answers only when the agent upstream
   responds.
 - Tools preinstalled: git, git-lfs, gh, ripgrep, tmux, Python 3,

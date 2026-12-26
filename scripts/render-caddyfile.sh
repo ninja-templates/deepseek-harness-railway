@@ -56,6 +56,14 @@ cat > "$OUT" <<EOF
 			header_up Cookie "${DSH_SESSION_COOKIE}"
 			header_up -Authorization
 			header_up -Referer
+			header_up -Sec-Fetch-Site
+			header_up -Sec-Fetch-Mode
+			header_up -Sec-Fetch-Dest
+			header_up -Sec-Fetch-User
+			header_up -X-Forwarded-Host
+			header_up -X-Forwarded-Proto
+			header_up -X-Forwarded-For
+			header_up -Forwarded
 			header_down -Set-Cookie
 			flush_interval -1
 		}

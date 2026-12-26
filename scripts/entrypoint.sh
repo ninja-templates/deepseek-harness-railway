@@ -22,20 +22,15 @@ fi
 mkdir -p "$DSH_HOME" "$DSH_WORKSPACE" /run/dsh
 cd "$DSH_WORKSPACE"
 
-# Public address advertisement + trust fence, when Railway domain known.
-PUBLIC_ARGS=""
-if [ -n "${RAILWAY_PUBLIC_DOMAIN:-}" ]; then
-  PUBLIC_ARGS="--public-url https://${RAILWAY_PUBLIC_DOMAIN}/ --trusted-host ${RAILWAY_PUBLIC_DOMAIN}"
-fi
-
 DSH_LOG=/run/dsh/dsh.log
 : > "$DSH_LOG"
 chmod 600 "$DSH_LOG"
 
 # dsh stdout carries the tokenized startup URL: keep it in a private
 # file, never in container logs. stderr is safe to surface.
-# shellcheck disable=SC2086
-dsh --profile web --no-open --port 3080 $PUBLIC_ARGS >"$DSH_LOG" 2>/tmp/dsh-stderr.log &
+# No --public-url/--trusted-host: Caddy presents a loopback Host and
+# Origin upstream, so dsh only ever sees its own loopback authority.
+node --expose-internals "$(command -v dsh)" --profile web --no-open --port 3080 >"$DSH_LOG" 2>/tmp/dsh-stderr.log &
 DSH_PID=$!
 tail -n +1 -f /tmp/dsh-stderr.log >&2 &
 TAIL_PID=$!
@@ -64,9 +59,47 @@ if [ -z "$TOKEN" ]; then
   exit 1
 fi
 
-DSH_LAUNCH_TOKEN="$TOKEN" CADDYFILE=/run/dsh/Caddyfile \
-  /usr/local/bin/render-caddyfile.sh
+# Exchange the launch token for the signed session cookie over
+# loopback, before Caddy starts. The token goes to curl via stdin
+# config (never argv, never logs); response headers land in a
+# private file and only the cookie pair is kept, in memory.
+# Expect 303 with Set-Cookie; retry while dsh finishes booting.
+EXCHANGE_HEADERS=/run/dsh/exchange.headers
+: > "$EXCHANGE_HEADERS"
+chmod 600 "$EXCHANGE_HEADERS"
+SESSION_COOKIE=""
+i=0
+while [ $i -lt 60 ]; do
+  if ! kill -0 "$DSH_PID" 2>/dev/null; then
+    echo "dsh exited during startup" >&2
+    cleanup
+    exit 1
+  fi
+  STATUS="$(printf 'url = "http://127.0.0.1:3080/?token=%s"\n' "$TOKEN" \
+    | curl -s -K - -D "$EXCHANGE_HEADERS" -o /dev/null \
+        -w '%{http_code}' || true)"
+  if [ "$STATUS" = "303" ]; then
+    SESSION_COOKIE="$(grep -i '^set-cookie:' "$EXCHANGE_HEADERS" \
+      | head -n 1 | cut -d' ' -f2- | cut -d';' -f1 | tr -d '\r' || true)"
+    case "$SESSION_COOKIE" in
+      *=*) break ;;
+      *) SESSION_COOKIE="" ;;
+    esac
+  fi
+  i=$((i + 1))
+  sleep 1
+done
+rm -f "$EXCHANGE_HEADERS"
 unset TOKEN
+if [ -z "$SESSION_COOKIE" ]; then
+  echo "dsh launch token exchange failed; refusing to start proxy" >&2
+  cleanup
+  exit 1
+fi
+
+DSH_SESSION_COOKIE="$SESSION_COOKIE" CADDYFILE=/run/dsh/Caddyfile \
+  /usr/local/bin/render-caddyfile.sh
+unset SESSION_COOKIE
 
 caddy run --config /run/dsh/Caddyfile --adapter caddyfile &
 CADDY_PID=$!

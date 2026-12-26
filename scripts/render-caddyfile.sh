@@ -1,15 +1,16 @@
 #!/bin/sh
 # Render the Caddyfile. Inputs (environment):
-#   PORT            public listen port (default 8080)
-#   DSH_USERNAME    basic-auth user (required)
-#   DSH_PASSWORD    basic-auth password (required, hashed here)
-#   DSH_LAUNCH_TOKEN  process token captured from dsh startup (required)
-#   CADDYFILE       output path (default /run/dsh/Caddyfile)
+#   PORT              public listen port (default 8080)
+#   DSH_USERNAME      basic-auth user (required)
+#   DSH_PASSWORD      basic-auth password (required, hashed here)
+#   DSH_SESSION_COOKIE  cookie pair from the loopback token exchange
+#                     in entrypoint.sh (required, never logged)
+#   CADDYFILE         output path (default /run/dsh/Caddyfile)
 set -eu
 
 : "${DSH_USERNAME:?DSH_USERNAME is required}"
 : "${DSH_PASSWORD:?DSH_PASSWORD is required}"
-: "${DSH_LAUNCH_TOKEN:?DSH_LAUNCH_TOKEN is required}"
+: "${DSH_SESSION_COOKIE:?DSH_SESSION_COOKIE is required}"
 
 PORT="${PORT:-8080}"
 OUT="${CADDYFILE:-/run/dsh/Caddyfile}"
@@ -23,8 +24,6 @@ cat > "$OUT" <<EOF
 }
 
 :${PORT} {
-	encode zstd gzip
-
 	# Unauthenticated health probe. Returns 200 only when the dsh
 	# upstream answers (any of its normal root statuses); a dead
 	# upstream surfaces as a proxy error instead.
@@ -44,21 +43,22 @@ cat > "$OUT" <<EOF
 			${DSH_USERNAME} ${HASH}
 		}
 
-		# First visit carries no session cookie: inject the launch
-		# token server-side so the browser exchanges it for the
-		# signed session cookie without the user hunting logs.
-		# Later visits send the cookie and pass through untouched,
-		# which also avoids a token redirect loop on reload.
-		@first_visit {
-			path /
-			not header Cookie *
+		# dsh only ever sees its loopback authority: Host and Origin
+		# are rewritten to 127.0.0.1:3080, the session cookie from
+		# the entrypoint token exchange is injected server-side,
+		# and the browser's Authorization/Referer never reach dsh.
+		# Set-Cookie is stripped on the way back so the session
+		# cookie never reaches the browser. flush_interval -1 keeps
+		# streaming (SSE/WebSocket) unbuffered.
+		reverse_proxy 127.0.0.1:3080 {
+			header_up Host 127.0.0.1:3080
+			header_up Origin http://127.0.0.1:3080
+			header_up Cookie "${DSH_SESSION_COOKIE}"
+			header_up -Authorization
+			header_up -Referer
+			header_down -Set-Cookie
+			flush_interval -1
 		}
-		rewrite @first_visit /?token=${DSH_LAUNCH_TOKEN}
-
-		# Preserve the browser-facing Host and Origin: dsh checks
-		# them against --trusted-host. WebSocket upgrades pass
-		# through Caddy by default.
-		reverse_proxy 127.0.0.1:3080
 	}
 }
 EOF

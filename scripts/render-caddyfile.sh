@@ -29,8 +29,8 @@ cat > "$OUT" <<EOF
 	# upstream answers (any of its normal root statuses); a dead
 	# upstream surfaces as a proxy error instead.
 	handle /healthz {
+		rewrite * /
 		reverse_proxy 127.0.0.1:3080 {
-			rewrite * /
 			header_up Host 127.0.0.1:3080
 			@alive status 200 301 302 401 403
 			handle_response @alive {
